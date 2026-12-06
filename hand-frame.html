@@ -1,0 +1,2232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HAND / FRAME</title>
+  <style>
+    :root {
+      --bg: #05070a;
+      --surface: rgba(10, 14, 20, 0.72);
+      --surface-strong: rgba(12, 16, 24, 0.88);
+      --border: rgba(255, 255, 255, 0.13);
+      --border-strong: rgba(255, 255, 255, 0.24);
+      --text: #f3f6fa;
+      --muted: rgba(235, 242, 250, 0.62);
+      --accent: #39ff7a;
+      --accent-soft: rgba(57, 255, 122, 0.16);
+      --danger: #ff5c72;
+      --font-sans: 'Inter', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif;
+      --font-mono: 'JetBrains Mono', 'Cascadia Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+
+    #stage {
+      position: fixed;
+      inset: 0;
+      overflow: hidden;
+      background: #000;
+    }
+
+    /* Live mirrored webcam at normal brightness behind canvas overlays */
+    #webcam {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+      transform-origin: center center;
+      filter: none;
+      opacity: 1;
+      z-index: 1;
+      background: #05070a;
+    }
+
+    /* Transparent WebGL canvas clipped to the hand-defined quad */
+    #glCanvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 2;
+      pointer-events: none;
+    }
+
+    /* Fallback 2D effect canvas (only active when WebGL is unavailable) */
+    #fallbackCanvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 2;
+      pointer-events: none;
+      display: none;
+    }
+
+    /* Crisp 2D HUD overlay for viewfinder chrome, corner handles, and hand skeleton */
+    #overlayCanvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 3;
+      pointer-events: none;
+    }
+
+    /* Editorial Top Chrome */
+    .top-bar {
+      position: fixed;
+      top: 18px;
+      left: 22px;
+      right: 22px;
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      pointer-events: none;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      padding: 9px 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      pointer-events: auto;
+    }
+
+    .brand-mark {
+      width: 10px;
+      height: 10px;
+      border-radius: 2.5px;
+      background: var(--accent);
+      box-shadow: 0 0 12px var(--accent), 0 0 22px rgba(57, 255, 122, 0.5);
+    }
+
+    .brand-title {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.22em;
+      color: var(--text);
+    }
+
+    .brand-sub {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.14em;
+      color: var(--muted);
+      border-left: 1px solid var(--border);
+      padding-left: 12px;
+      text-transform: uppercase;
+    }
+
+    .status-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      pointer-events: auto;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 13px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.1em;
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+
+    .pill-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.35);
+      transition: background 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .pill.locked .pill-dot {
+      background: var(--accent);
+      box-shadow: 0 0 10px var(--accent);
+    }
+
+    .pill.locked {
+      color: var(--text);
+      border-color: rgba(57, 255, 122, 0.35);
+    }
+
+    .pill.partial .pill-dot {
+      background: #ffd166;
+      box-shadow: 0 0 8px rgba(255, 209, 102, 0.7);
+    }
+
+    .pill.partial {
+      color: #ffe9b3;
+    }
+
+    /* Peace-sign cycle progress pill */
+    #peacePill {
+      opacity: 0;
+      transform: translateY(-4px);
+      transition: opacity 0.16s ease, transform 0.16s ease;
+      border-color: rgba(57, 255, 122, 0.45);
+      color: var(--text);
+    }
+
+    #peacePill.active {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .peace-bar {
+      width: 54px;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.14);
+      overflow: hidden;
+    }
+
+    .peace-fill {
+      width: 0%;
+      height: 100%;
+      background: var(--accent);
+      box-shadow: 0 0 8px var(--accent);
+      transition: width 0.04s linear;
+    }
+
+    /* Style-name Flash Banner */
+    #styleFlash {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%) scale(0.96);
+      z-index: 12;
+      pointer-events: none;
+      opacity: 0;
+      text-align: center;
+      padding: 18px 30px;
+      border-radius: 14px;
+      background: rgba(6, 9, 14, 0.74);
+      border: 1px solid rgba(57, 255, 122, 0.42);
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55), 0 0 36px rgba(57, 255, 122, 0.14);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      transition: opacity 0.28s ease, transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+
+    #styleFlash.visible {
+      opacity: 1;
+      transform: translate(-50%, -50%) scale(1);
+    }
+
+    .flash-kicker {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.24em;
+      color: var(--accent);
+      text-transform: uppercase;
+      margin-bottom: 6px;
+    }
+
+    .flash-name {
+      font-family: var(--font-mono);
+      font-size: clamp(22px, 3vw, 34px);
+      font-weight: 700;
+      letter-spacing: 0.16em;
+      color: #ffffff;
+      text-transform: uppercase;
+    }
+
+    .flash-desc {
+      margin-top: 6px;
+      font-size: 12px;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+
+    /* Bottom Mode Selector Dock */
+    .bottom-dock {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 9px;
+      max-width: calc(100vw - 28px);
+    }
+
+    .mode-strip {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 6px;
+      padding: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.42);
+    }
+
+    .mode-btn {
+      appearance: none;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.09em;
+      padding: 8px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      transition: all 0.16s ease;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    .mode-btn:hover {
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.06);
+    }
+
+    .mode-btn.active {
+      color: #04130a;
+      background: var(--accent);
+      border-color: var(--accent);
+      font-weight: 700;
+      box-shadow: 0 0 18px rgba(57, 255, 122, 0.42);
+    }
+
+    .mode-key {
+      font-size: 10px;
+      opacity: 0.72;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.1);
+    }
+
+    .mode-btn.active .mode-key {
+      background: rgba(0, 0, 0, 0.16);
+      opacity: 0.9;
+    }
+
+    .hint-line {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      letter-spacing: 0.12em;
+      color: rgba(240, 245, 252, 0.65);
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85);
+      text-transform: uppercase;
+      text-align: center;
+    }
+
+    /* Start / Loading / Error Modal */
+    #gate {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: radial-gradient(circle at 50% 42%, rgba(16, 26, 36, 0.82), rgba(5, 7, 10, 0.94));
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      transition: opacity 0.35s ease, visibility 0.35s ease;
+    }
+
+    #gate.hidden {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+
+    .gate-card {
+      width: 100%;
+      max-width: 500px;
+      padding: 34px 34px 30px;
+      background: var(--surface-strong);
+      border: 1px solid var(--border-strong);
+      border-radius: 18px;
+      box-shadow: 0 28px 90px rgba(0, 0, 0, 0.65);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .gate-card::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, var(--accent), transparent);
+      opacity: 0.8;
+    }
+
+    .gate-kicker {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.22em;
+      color: var(--accent);
+      text-transform: uppercase;
+      margin-bottom: 10px;
+    }
+
+    .gate-title {
+      font-family: var(--font-mono);
+      font-size: 32px;
+      font-weight: 700;
+      letter-spacing: 0.16em;
+      color: #ffffff;
+      margin-bottom: 12px;
+    }
+
+    .gate-copy {
+      font-size: 14px;
+      line-height: 1.6;
+      color: var(--muted);
+      margin-bottom: 22px;
+    }
+
+    .gate-specs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 24px;
+    }
+
+    .spec-box {
+      padding: 11px 12px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .spec-label {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.14em;
+      color: var(--accent);
+      text-transform: uppercase;
+      margin-bottom: 4px;
+    }
+
+    .spec-val {
+      font-size: 12.5px;
+      color: rgba(243, 246, 250, 0.88);
+      line-height: 1.4;
+    }
+
+    .gate-actions {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    #startBtn {
+      appearance: none;
+      border: none;
+      border-radius: 10px;
+      padding: 13px 24px;
+      background: var(--accent);
+      color: #04130a;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      cursor: pointer;
+      box-shadow: 0 0 26px rgba(57, 255, 122, 0.38);
+      transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+    }
+
+    #startBtn:hover:not(:disabled) {
+      transform: translateY(-1px);
+      box-shadow: 0 0 34px rgba(57, 255, 122, 0.55);
+    }
+
+    #startBtn:disabled {
+      opacity: 0.55;
+      cursor: wait;
+    }
+
+    .gate-status {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      min-height: 20px;
+    }
+
+    .spinner {
+      width: 15px;
+      height: 15px;
+      border: 2px solid rgba(57, 255, 122, 0.22);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.75s linear infinite;
+      display: none;
+      flex-shrink: 0;
+    }
+
+    .spinner.active {
+      display: inline-block;
+    }
+
+    .gate-error {
+      margin-top: 16px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: rgba(255, 92, 114, 0.12);
+      border: 1px solid rgba(255, 92, 114, 0.35);
+      color: #ffb8c2;
+      font-size: 12.5px;
+      line-height: 1.5;
+      display: none;
+    }
+
+    .gate-error.visible {
+      display: block;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    @media (max-width: 720px) {
+      .brand-sub { display: none; }
+      .gate-specs { grid-template-columns: 1fr; }
+      .top-bar { top: 12px; left: 12px; right: 12px; }
+      .bottom-dock { bottom: 12px; }
+      .mode-btn { padding: 7px 9px; font-size: 10px; }
+    }
+  </style>
+</head>
+<body>
+  <main id="stage">
+    <video id="webcam" autoplay playsinline muted></video>
+    <canvas id="glCanvas"></canvas>
+    <canvas id="fallbackCanvas"></canvas>
+    <canvas id="overlayCanvas"></canvas>
+  </main>
+
+  <header class="top-bar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-title">HAND / FRAME</span>
+      <span class="brand-sub" id="engineBadge">WEBGL2 SHADERS</span>
+    </div>
+
+    <div class="status-group">
+      <div class="pill" id="peacePill" aria-live="polite">
+        <span>CYCLE</span>
+        <span class="peace-bar"><span class="peace-fill" id="peaceFill"></span></span>
+      </div>
+      <div class="pill" id="trackPill" aria-live="polite">
+        <span class="pill-dot" aria-hidden="true"></span>
+        <span id="trackText">STANDBY</span>
+      </div>
+    </div>
+  </header>
+
+  <div id="styleFlash" aria-live="polite">
+    <div class="flash-kicker" id="flashKicker">MODE 01 / 06</div>
+    <div class="flash-name" id="flashName">ELECTRIC TOPO</div>
+    <div class="flash-desc" id="flashDesc">Ordered dithering, iso-contour lines &amp; scan energy</div>
+  </div>
+
+  <footer class="bottom-dock">
+    <nav class="mode-strip" id="modeStrip" aria-label="Visual effect modes"></nav>
+    <div class="hint-line">Index tips = top corners &middot; Thumb tips = bottom corners &middot; Keys 1&ndash;6 or hold &#9996; 0.4s to cycle</div>
+  </footer>
+
+  <section id="gate" role="dialog" aria-modal="true" aria-labelledby="gateTitle">
+    <div class="gate-card">
+      <div class="gate-kicker">Interactive Optical Viewfinder</div>
+      <h1 class="gate-title" id="gateTitle">HAND / FRAME</h1>
+      <p class="gate-copy">
+        Frame any part of the live mirrored camera between both hands. Your index fingertips anchor the top corners and thumb tips anchor the bottom corners to project real-time GPU shaders strictly inside the quadrilateral.
+      </p>
+
+      <div class="gate-specs">
+        <div class="spec-box">
+          <div class="spec-label">Frame Gesture</div>
+          <div class="spec-val">Hold up both hands: index tips top, thumb tips bottom.</div>
+        </div>
+        <div class="spec-box">
+          <div class="spec-label">Style Controls</div>
+          <div class="spec-val">Press keys <strong>1&ndash;6</strong> or hold a <strong>peace sign</strong> for 0.4s.</div>
+        </div>
+      </div>
+
+      <div class="gate-actions">
+        <button id="startBtn" type="button">Start Camera</button>
+        <div class="gate-status">
+          <span class="spinner" id="spinner" aria-hidden="true"></span>
+          <span id="statusText">Ready to initialize</span>
+        </div>
+      </div>
+
+      <div class="gate-error" id="gateError" role="alert"></div>
+    </div>
+  </section>
+
+  <script type="module">
+    // =========================================================================
+    // 1. MODES METADATA & CONSTANTS
+    // =========================================================================
+    const MODES = [
+      { id: 0, key: "1", name: "ELECTRIC TOPO", desc: "Ordered Bayer dithering, iso-contour lines & animated scan energy" },
+      { id: 1, key: "2", name: "CMYK PRESS",    desc: "Rotated halftone screens, misregistered ink plates & newsprint grain" },
+      { id: 2, key: "3", name: "ASCII FIELD",   desc: "Dense luminance-driven glyph typography via GPU glyph atlas" },
+      { id: 3, key: "4", name: "CODE RAIN",     desc: "Animated falling character trails modulated by live silhouettes" },
+      { id: 4, key: "5", name: "NEON GLITCH",   desc: "Posterized video, chromatic channel split, neon edges & scan bands" },
+      { id: 5, key: "6", name: "ENGRAVING",     desc: "Monochrome image-aware multi-angle hatching, edge ink & tooth" }
+    ];
+
+    // Standard 21-landmark MediaPipe hand topology
+    const HAND_CONNECTIONS = [
+      [0, 1], [1, 2], [2, 3], [3, 4],
+      [0, 5], [5, 6], [6, 7], [7, 8],
+      [5, 9], [9, 10], [10, 11], [11, 12],
+      [9, 13], [13, 14], [14, 15], [15, 16],
+      [13, 17], [17, 18], [18, 19], [19, 20],
+      [0, 17]
+    ];
+
+    const MEDIAPIPE_VERSION = "0.10.20";
+    const MEDIAPIPE_BUNDLE_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MEDIAPIPE_VERSION}/vision_bundle.mjs`;
+    const MEDIAPIPE_WASM_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MEDIAPIPE_VERSION}/wasm`;
+    const HAND_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+
+    const CONFIDENCE_THRESHOLD = 0.35;
+    const MAX_HOLD_FRAMES = 8;
+    const MAX_WRIST_MATCH_DIST = 0.42;
+    const PEACE_HOLD_MS = 400;
+    const PEACE_COOLDOWN_MS = 900;
+
+    // =========================================================================
+    // 2. DOM REFERENCES & STATE
+    // =========================================================================
+    const video = document.getElementById("webcam");
+    const glCanvas = document.getElementById("glCanvas");
+    const fallbackCanvas = document.getElementById("fallbackCanvas");
+    const overlayCanvas = document.getElementById("overlayCanvas");
+    const overlayCtx = overlayCanvas.getContext("2d");
+
+    const gate = document.getElementById("gate");
+    const startBtn = document.getElementById("startBtn");
+    const spinner = document.getElementById("spinner");
+    const statusText = document.getElementById("statusText");
+    const gateError = document.getElementById("gateError");
+
+    const engineBadge = document.getElementById("engineBadge");
+    const trackPill = document.getElementById("trackPill");
+    const trackText = document.getElementById("trackText");
+    const peacePill = document.getElementById("peacePill");
+    const peaceFill = document.getElementById("peaceFill");
+    const modeStrip = document.getElementById("modeStrip");
+
+    const styleFlash = document.getElementById("styleFlash");
+    const flashKicker = document.getElementById("flashKicker");
+    const flashName = document.getElementById("flashName");
+    const flashDesc = document.getElementById("flashDesc");
+
+    const state = {
+      running: false,
+      currentMode: 0,
+      flashTimer: null,
+      peaceHoldMs: 0,
+      peaceLastTickMs: 0,
+      peaceCooldownUntil: 0,
+      peaceActive: false,
+      lastDetectTs: 0,
+      viewW: window.innerWidth,
+      viewH: window.innerHeight,
+      dpr: Math.min(window.devicePixelRatio || 1, 2),
+      videoRect: { ox: 0, oy: 0, rw: window.innerWidth, rh: window.innerHeight, vw: 1280, vh: 720 },
+      renderer: null,
+      handLandmarker: null,
+      startTimeMs: performance.now()
+    };
+
+    // =========================================================================
+    // 3. ONE EURO FILTER & PERSISTENT HAND SLOT TRACKER
+    // =========================================================================
+    class OneEuroFilter {
+      constructor(minCutoff = 1.5, beta = 6.5, dCutoff = 1.0) {
+        this.minCutoff = minCutoff;
+        this.beta = beta;
+        this.dCutoff = dCutoff;
+        this.xPrev = null;
+        this.dxPrev = 0;
+        this.tPrev = null;
+      }
+
+      reset() {
+        this.xPrev = null;
+        this.dxPrev = 0;
+        this.tPrev = null;
+      }
+
+      alpha(cutoff, dt) {
+        const tau = 1.0 / (2.0 * Math.PI * cutoff);
+        return 1.0 / (1.0 + tau / dt);
+      }
+
+      filter(x, tSec) {
+        if (this.tPrev === null || this.xPrev === null) {
+          this.xPrev = x;
+          this.dxPrev = 0;
+          this.tPrev = tSec;
+          return x;
+        }
+        const dt = Math.max(1e-4, Math.min(0.12, tSec - this.tPrev));
+        this.tPrev = tSec;
+
+        const edx = (x - this.xPrev) / dt;
+        const aD = this.alpha(this.dCutoff, dt);
+        const dxHat = aD * edx + (1.0 - aD) * this.dxPrev;
+        this.dxPrev = dxHat;
+
+        const cutoff = this.minCutoff + this.beta * Math.abs(dxHat);
+        const aX = this.alpha(cutoff, dt);
+        const xHat = aX * x + (1.0 - aX) * this.xPrev;
+        this.xPrev = xHat;
+        return xHat;
+      }
+    }
+
+    function createHandSlot(id) {
+      const filters = [];
+      for (let i = 0; i < 21; i++) {
+        filters.push({
+          x: new OneEuroFilter(1.5, 6.5, 1.0),
+          y: new OneEuroFilter(1.5, 6.5, 1.0),
+          z: new OneEuroFilter(1.5, 5.0, 1.0)
+        });
+      }
+      return {
+        id,
+        active: false,
+        missedFrames: 0,
+        wristNorm: null,
+        landmarks: null,
+        filters
+      };
+    }
+
+    const handSlots = [createHandSlot(0), createHandSlot(1)];
+
+    function resetSlot(slot) {
+      slot.active = false;
+      slot.missedFrames = 0;
+      slot.wristNorm = null;
+      slot.landmarks = null;
+      for (const f of slot.filters) {
+        f.x.reset();
+        f.y.reset();
+        f.z.reset();
+      }
+    }
+
+    function updateSlotWithLandmarks(slot, rawLandmarks, tSec) {
+      if (!slot.active) {
+        for (const f of slot.filters) {
+          f.x.reset();
+          f.y.reset();
+          f.z.reset();
+        }
+      }
+      const smoothed = new Array(21);
+      for (let i = 0; i < 21; i++) {
+        const pt = rawLandmarks[i];
+        smoothed[i] = {
+          x: slot.filters[i].x.filter(pt.x, tSec),
+          y: slot.filters[i].y.filter(pt.y, tSec),
+          z: slot.filters[i].z.filter(pt.z || 0, tSec)
+        };
+      }
+      slot.active = true;
+      slot.missedFrames = 0;
+      slot.landmarks = smoothed;
+      slot.wristNorm = { x: smoothed[0].x, y: smoothed[0].y };
+    }
+
+    function dist2D(a, b) {
+      return Math.hypot(a.x - b.x, a.y - b.y);
+    }
+
+    // Match detections frame-to-frame by nearest wrist position, never detector array order
+    function updateTrackedHands(detections, nowMs) {
+      const tSec = nowMs / 1000;
+      const dets = (detections || []).slice(0, 2);
+      const matchedSlot = new Set();
+      const matchedDet = new Set();
+
+      const activeSlots = handSlots.filter((s) => s.active && s.wristNorm);
+
+      if (dets.length === 2 && activeSlots.length === 2) {
+        const w0 = dets[0][0];
+        const w1 = dets[1][0];
+        const s0 = activeSlots[0];
+        const s1 = activeSlots[1];
+        const costDirect = dist2D(w0, s0.wristNorm) + dist2D(w1, s1.wristNorm);
+        const costSwap = dist2D(w0, s1.wristNorm) + dist2D(w1, s0.wristNorm);
+        if (costDirect <= costSwap) {
+          updateSlotWithLandmarks(s0, dets[0], tSec);
+          updateSlotWithLandmarks(s1, dets[1], tSec);
+        } else {
+          updateSlotWithLandmarks(s1, dets[0], tSec);
+          updateSlotWithLandmarks(s0, dets[1], tSec);
+        }
+        return;
+      }
+
+      // Greedy nearest-wrist match for 0, 1, or partial slots
+      const pairs = [];
+      for (let di = 0; di < dets.length; di++) {
+        const wrist = dets[di][0];
+        for (let si = 0; si < handSlots.length; si++) {
+          const slot = handSlots[si];
+          if (slot.active && slot.wristNorm) {
+            const d = dist2D(wrist, slot.wristNorm);
+            if (d <= MAX_WRIST_MATCH_DIST) {
+              pairs.push({ di, si, d });
+            }
+          }
+        }
+      }
+      pairs.sort((a, b) => a.d - b.d);
+
+      for (const pair of pairs) {
+        if (!matchedDet.has(pair.di) && !matchedSlot.has(pair.si)) {
+          matchedDet.add(pair.di);
+          matchedSlot.add(pair.si);
+          updateSlotWithLandmarks(handSlots[pair.si], dets[pair.di], tSec);
+        }
+      }
+
+      // Assign any unmatched detections to inactive slots (or the stalest slot)
+      for (let di = 0; di < dets.length; di++) {
+        if (matchedDet.has(di)) continue;
+        let target = handSlots.find((s, idx) => !matchedSlot.has(idx) && !s.active);
+        if (!target) {
+          target = handSlots
+            .filter((_, idx) => !matchedSlot.has(idx))
+            .sort((a, b) => b.missedFrames - a.missedFrames)[0];
+        }
+        if (target) {
+          matchedSlot.add(target.id);
+          matchedDet.add(di);
+          updateSlotWithLandmarks(target, dets[di], tSec);
+        }
+      }
+
+      // Hold missing hand's last position for several frames before dropping
+      for (let si = 0; si < handSlots.length; si++) {
+        if (matchedSlot.has(si)) continue;
+        const slot = handSlots[si];
+        if (slot.active) {
+          slot.missedFrames += 1;
+          if (slot.missedFrames > MAX_HOLD_FRAMES) {
+            resetSlot(slot);
+          }
+        }
+      }
+    }
+
+    // =========================================================================
+    // 4. COORDINATE MAPPING (MIRRORED VIDEO + OBJECT-FIT: COVER)
+    // =========================================================================
+    function updateLayoutMetrics() {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      state.viewW = w;
+      state.viewH = h;
+      state.dpr = dpr;
+
+      const pw = Math.max(1, Math.round(w * dpr));
+      const ph = Math.max(1, Math.round(h * dpr));
+
+      for (const c of [glCanvas, fallbackCanvas, overlayCanvas]) {
+        if (c.width !== pw || c.height !== ph) {
+          c.width = pw;
+          c.height = ph;
+        }
+      }
+
+      const vw = video.videoWidth || 1280;
+      const vh = video.videoHeight || 720;
+      const scale = Math.max(w / vw, h / vh);
+      const rw = vw * scale;
+      const rh = vh * scale;
+      const ox = (w - rw) * 0.5;
+      const oy = (h - rh) * 0.5;
+
+      state.videoRect = { ox, oy, rw, rh, vw, vh };
+    }
+
+    // Convert raw MediaPipe normalized landmark (0..1) into mirrored object-fit: cover CSS pixel coords
+    function landmarkToScreen(pt) {
+      const { ox, oy, rw, rh } = state.videoRect;
+      return {
+        x: ox + (1.0 - pt.x) * rw,
+        y: oy + pt.y * rh
+      };
+    }
+
+    function getActiveHandsScreen() {
+      const active = [];
+      for (const slot of handSlots) {
+        if (!slot.active || !slot.landmarks) continue;
+        const pts = slot.landmarks.map(landmarkToScreen);
+        active.push({
+          id: slot.id,
+          held: slot.missedFrames > 0,
+          missedFrames: slot.missedFrames,
+          raw: slot.landmarks,
+          pts
+        });
+      }
+      return active;
+    }
+
+    // Build skewable four-corner quad from left/right index fingertips (top) and thumb tips (bottom)
+    function computeFrameQuad(hands) {
+      if (hands.length < 2) return null;
+      const a = hands[0];
+      const b = hands[1];
+      // Sort left vs right in mirrored screen coordinates using palm center (avg wrist + middle MCP)
+      const ax = (a.pts[0].x + a.pts[9].x) * 0.5;
+      const bx = (b.pts[0].x + b.pts[9].x) * 0.5;
+      const leftHand = ax <= bx ? a : b;
+      const rightHand = ax <= bx ? b : a;
+
+      const tl = leftHand.pts[8];   // Left index fingertip
+      const tr = rightHand.pts[8];  // Right index fingertip
+      const br = rightHand.pts[4];  // Right thumb tip
+      const bl = leftHand.pts[4];   // Left thumb tip
+
+      // Require non-degenerate area
+      const area = Math.abs(
+        (tl.x * tr.y - tr.x * tl.y) +
+        (tr.x * br.y - br.x * tr.y) +
+        (br.x * bl.y - bl.x * br.y) +
+        (bl.x * tl.y - tl.x * bl.y)
+      ) * 0.5;
+
+      if (area < 180) return null;
+      return { tl, tr, br, bl, leftHand, rightHand };
+    }
+
+    // =========================================================================
+    // 5. PEACE SIGN GESTURE RECOGNITION (0.4s HOLD)
+    // =========================================================================
+    function isFingerExtended(lm, mcpIdx, pipIdx, dipIdx, tipIdx) {
+      const wrist = lm[0];
+      const mcp = lm[mcpIdx];
+      const pip = lm[pipIdx];
+      const tip = lm[tipIdx];
+
+      const dTip = dist2D(wrist, tip);
+      const dPip = dist2D(wrist, pip);
+      const dMcp = dist2D(wrist, mcp);
+      if (dTip <= dPip * 1.12 || dTip <= dMcp * 1.32) return false;
+
+      const v1x = pip.x - mcp.x;
+      const v1y = pip.y - mcp.y;
+      const v2x = tip.x - pip.x;
+      const v2y = tip.y - pip.y;
+      const len1 = Math.hypot(v1x, v1y) || 1e-6;
+      const len2 = Math.hypot(v2x, v2y) || 1e-6;
+      const cosAng = (v1x * v2x + v1y * v2y) / (len1 * len2);
+      return cosAng > 0.5;
+    }
+
+    function isFingerCurled(lm, mcpIdx, pipIdx, tipIdx) {
+      const wrist = lm[0];
+      const mcp = lm[mcpIdx];
+      const pip = lm[pipIdx];
+      const tip = lm[tipIdx];
+
+      const dTip = dist2D(wrist, tip);
+      const dPip = dist2D(wrist, pip);
+      const dMcp = dist2D(wrist, mcp);
+      return dTip < dPip * 1.06 || dTip < dMcp * 1.18;
+    }
+
+    function isPeaceSign(lm) {
+      const indexExt = isFingerExtended(lm, 5, 6, 7, 8);
+      const middleExt = isFingerExtended(lm, 9, 10, 11, 12);
+      const ringCurled = isFingerCurled(lm, 13, 14, 16);
+      const pinkyCurled = isFingerCurled(lm, 17, 18, 20);
+      if (!(indexExt && middleExt && ringCurled && pinkyCurled)) return false;
+
+      // Require clear V-spread relative to knuckle spacing
+      const spread = dist2D(lm[8], lm[12]);
+      const knuckleGap = dist2D(lm[5], lm[9]) || 0.02;
+      return spread > knuckleGap * 0.65;
+    }
+
+    function updatePeaceGesture(nowMs) {
+      let detected = false;
+      for (const slot of handSlots) {
+        if (slot.active && slot.missedFrames <= 2 && slot.landmarks && isPeaceSign(slot.landmarks)) {
+          detected = true;
+          break;
+        }
+      }
+
+      const dt = state.peaceLastTickMs ? Math.min(100, nowMs - state.peaceLastTickMs) : 0;
+      state.peaceLastTickMs = nowMs;
+
+      if (nowMs < state.peaceCooldownUntil) {
+        state.peaceHoldMs = 0;
+        state.peaceActive = false;
+        peacePill.classList.remove("active");
+        peaceFill.style.width = "0%";
+        return;
+      }
+
+      if (detected) {
+        state.peaceHoldMs = Math.min(PEACE_HOLD_MS, state.peaceHoldMs + dt);
+        state.peaceActive = true;
+        peacePill.classList.add("active");
+        peaceFill.style.width = `${Math.round((state.peaceHoldMs / PEACE_HOLD_MS) * 100)}%`;
+
+        if (state.peaceHoldMs >= PEACE_HOLD_MS) {
+          state.peaceHoldMs = 0;
+          state.peaceCooldownUntil = nowMs + PEACE_COOLDOWN_MS;
+          peacePill.classList.remove("active");
+          peaceFill.style.width = "0%";
+          setMode((state.currentMode + 1) % MODES.length);
+        }
+      } else {
+        state.peaceHoldMs = Math.max(0, state.peaceHoldMs - dt * 2.2);
+        if (state.peaceHoldMs <= 0) {
+          state.peaceActive = false;
+          peacePill.classList.remove("active");
+          peaceFill.style.width = "0%";
+        } else {
+          peaceFill.style.width = `${Math.round((state.peaceHoldMs / PEACE_HOLD_MS) * 100)}%`;
+        }
+      }
+    }
+
+    // =========================================================================
+    // 6. GLYPH ATLAS GENERATOR (FOR ASCII FIELD & CODE RAIN)
+    // =========================================================================
+    function createGlyphAtlasCanvas() {
+      const cols = 16;
+      const rows = 2;
+      const cellW = 64;
+      const cellH = 64;
+      const canvas = document.createElement("canvas");
+      canvas.width = cols * cellW;
+      canvas.height = rows * cellH;
+      const ctx = canvas.getContext("2d");
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // Row 0: Luminance-ordered ASCII ramp (sparse -> dense)
+      const asciiRamp = " .,:;-=+*#%@08WM";
+      // Row 1: Kinetic code-rain characters (hex + brackets + katakana)
+      const rainGlyphs = "0179AF<>{}[]*$#@";
+
+      ctx.fillStyle = "#ffffff";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+
+      ctx.font = "700 48px 'JetBrains Mono', 'Cascadia Code', Consolas, monospace";
+      for (let i = 0; i < cols; i++) {
+        const ch = asciiRamp[i];
+        if (ch !== " ") {
+          ctx.fillText(ch, i * cellW + cellW * 0.5, cellH * 0.54);
+        }
+      }
+
+      ctx.font = "700 46px 'JetBrains Mono', 'Cascadia Code', Consolas, monospace";
+      for (let i = 0; i < cols; i++) {
+        const ch = rainGlyphs[i];
+        ctx.fillText(ch, i * cellW + cellW * 0.5, cellH + cellH * 0.54);
+      }
+
+      return canvas;
+    }
+
+    // =========================================================================
+    // 7. WEBGL2 SHADER PIPELINE (SIX DISTINCT GPU FRAGMENT SHADERS)
+    // =========================================================================
+    const VERT_SRC = `#version 300 es
+precision highp float;
+layout(location = 0) in vec2 a_pos;
+void main() {
+  gl_Position = vec4(a_pos, 0.0, 1.0);
+}`;
+
+    const FRAG_COMMON = `#version 300 es
+precision highp float;
+
+uniform sampler2D u_video;
+uniform sampler2D u_atlas;
+uniform vec2 u_canvasSize;
+uniform float u_dpr;
+uniform vec4 u_vidRect;
+uniform vec2 u_c0;
+uniform vec2 u_c1;
+uniform vec2 u_c2;
+uniform vec2 u_c3;
+uniform float u_time;
+
+out vec4 outColor;
+
+float segDist(vec2 p, vec2 a, vec2 b) {
+  vec2 pa = p - a;
+  vec2 ba = b - a;
+  float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
+  return length(pa - ba * h);
+}
+
+bool pointInQuad(vec2 p, vec2 a, vec2 b, vec2 c, vec2 d) {
+  vec2 pts[4] = vec2[4](a, b, c, d);
+  bool inside = false;
+  for (int i = 0; i < 4; i++) {
+    vec2 p1 = pts[i];
+    vec2 p2 = pts[(i + 1) & 3];
+    if ((p1.y > p.y) != (p2.y > p.y)) {
+      float ix = (p2.x - p1.x) * (p.y - p1.y) / (p2.y - p1.y) + p1.x;
+      if (p.x < ix) inside = !inside;
+    }
+  }
+  return inside;
+}
+
+float quadClipMask(vec2 px, out float edgeDist) {
+  float d0 = segDist(px, u_c0, u_c1);
+  float d1 = segDist(px, u_c1, u_c2);
+  float d2 = segDist(px, u_c2, u_c3);
+  float d3 = segDist(px, u_c3, u_c0);
+  edgeDist = min(min(d0, d1), min(d2, d3));
+  bool inside = pointInQuad(px, u_c0, u_c1, u_c2, u_c3);
+  float sd = inside ? edgeDist : -edgeDist;
+  return smoothstep(-0.75, 0.75, sd);
+}
+
+vec2 screenToVideoUV(vec2 px) {
+  vec2 uv = vec2(
+    1.0 - (px.x - u_vidRect.x) / u_vidRect.z,
+    (px.y - u_vidRect.y) / u_vidRect.w
+  );
+  return clamp(uv, vec2(0.001), vec2(0.999));
+}
+
+vec3 sampleCam(vec2 px) {
+  return texture(u_video, screenToVideoUV(px)).rgb;
+}
+
+float luma(vec3 c) {
+  return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+vec2 sobelGrad(vec2 px, float stepPx) {
+  float tl = luma(sampleCam(px + vec2(-stepPx, -stepPx)));
+  float tc = luma(sampleCam(px + vec2( 0.0,    -stepPx)));
+  float tr = luma(sampleCam(px + vec2( stepPx, -stepPx)));
+  float ml = luma(sampleCam(px + vec2(-stepPx,  0.0)));
+  float mr = luma(sampleCam(px + vec2( stepPx,  0.0)));
+  float bl = luma(sampleCam(px + vec2(-stepPx,  stepPx)));
+  float bc = luma(sampleCam(px + vec2( 0.0,     stepPx)));
+  float br = luma(sampleCam(px + vec2( stepPx,  stepPx)));
+  float gx = -tl - 2.0 * ml - bl + tr + 2.0 * mr + br;
+  float gy = -tl - 2.0 * tc - tr + bl + 2.0 * bc + br;
+  return vec2(gx, gy);
+}
+
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+`;
+
+    // Mode 1: Electric Topo (8x8 Bayer dithering, iso-contour lines, animated scan energy)
+    const FRAG_MODE_0 = FRAG_COMMON + `
+float bayer8(vec2 p) {
+  int x = int(mod(p.x, 8.0));
+  int y = int(mod(p.y, 8.0));
+  int v = 0;
+  for (int i = 0; i < 3; i++) {
+    int bx = (x >> i) & 1;
+    int by = (y >> i) & 1;
+    v = (v << 2) | (((bx ^ by) << 1) | by);
+  }
+  return (float(v) + 0.5) / 64.0;
+}
+
+void main() {
+  vec2 px = vec2(gl_FragCoord.x, u_canvasSize.y - gl_FragCoord.y) / u_dpr;
+  float edgeDist;
+  float mask = quadClipMask(px, edgeDist);
+  if (mask <= 0.001) discard;
+
+  vec3 cam = sampleCam(px);
+  // Smooth luminance for clean topographic elevation
+  vec3 camBlur = (
+    cam * 2.0 +
+    sampleCam(px + vec2( 2.0,  0.0)) +
+    sampleCam(px + vec2(-2.0,  0.0)) +
+    sampleCam(px + vec2( 0.0,  2.0)) +
+    sampleCam(px + vec2( 0.0, -2.0))
+  ) / 6.0;
+
+  float lum = pow(clamp(luma(camBlur) * 1.12, 0.0, 1.0), 0.92);
+  vec2 grad = sobelGrad(px, 1.6);
+  float edge = smoothstep(0.14, 0.44, length(grad));
+
+  // 8x8 Bayer ordered dithering on a crisp 3px raster
+  float bayer = bayer8(floor(px / 3.0));
+  float levels = 5.0;
+  float dithered = floor(lum * levels + bayer) / levels;
+
+  // Iso-contour rings using screen-space derivatives
+  float elev = lum * 8.5;
+  float contourDist = abs(fract(elev) - 0.5) / max(fwidth(elev), 0.001);
+  float contour = 1.0 - smoothstep(0.6, 1.8, contourDist);
+
+  // Animated scan energy: sweeping vertical radar + contour ring pulse
+  float scanWave = exp(-pow(fract(px.y * 0.0022 - u_time * 0.38) * 6.0 - 0.8, 2.0));
+  float contourPulse = 0.5 + 0.5 * sin(elev * 6.28318 - u_time * 4.2);
+
+  vec3 deepBg   = vec3(0.018, 0.042, 0.088);
+  vec3 midTeal  = vec3(0.00, 0.58, 0.78);
+  vec3 hiCyan   = vec3(0.42, 0.98, 0.94);
+
+  vec3 base = mix(deepBg, midTeal, smoothstep(0.05, 0.65, dithered));
+  base = mix(base, hiCyan, smoothstep(0.65, 1.0, dithered));
+
+  // Blend subtle natural color cue so subjects stay unmistakable
+  base = mix(base, cam * vec3(0.55, 1.05, 1.15), 0.22);
+
+  // Add electric iso-contours, structural edges, and traveling scan energy
+  vec3 contourCol = mix(vec3(0.0, 0.86, 1.0), vec3(0.68, 1.0, 0.88), contourPulse);
+  base += contour * contourCol * (0.55 + 0.45 * scanWave);
+  base += edge * vec3(0.22, 1.0, 0.76) * 0.75;
+  base += scanWave * vec3(0.08, 0.45, 0.55) * (0.28 + 0.72 * lum);
+
+  // Subtle inner optical vignette near quad border
+  base += exp(-edgeDist * 0.09) * vec3(0.06, 0.28, 0.20);
+
+  outColor = vec4(clamp(base, 0.0, 1.0) * mask, mask);
+}`;
+
+    // Mode 2: CMYK Press (rotated halftone screens, visibly misregistered plates, print texture)
+    const FRAG_MODE_1 = FRAG_COMMON + `
+float halftonePlate(vec2 px, float angleDeg, float pitch, float inkAmount) {
+  float rad = radians(angleDeg);
+  float c = cos(rad);
+  float s = sin(rad);
+  mat2 rot = mat2(c, -s, s, c);
+  vec2 grid = (rot * px) / pitch;
+  vec2 cell = fract(grid) - 0.5;
+  float dist = length(cell);
+  float radius = sqrt(clamp(inkAmount, 0.0, 1.0)) * 0.56;
+  return 1.0 - smoothstep(radius - 0.08, radius + 0.08, dist);
+}
+
+vec3 rgbToCmy(vec3 rgb) {
+  return clamp(1.0 - rgb, 0.0, 1.0);
+}
+
+void main() {
+  vec2 px = vec2(gl_FragCoord.x, u_canvasSize.y - gl_FragCoord.y) / u_dpr;
+  float edgeDist;
+  float mask = quadClipMask(px, edgeDist);
+  if (mask <= 0.001) discard;
+
+  // Visibly misregistered color plates with gentle press drift
+  float drift = sin(u_time * 0.85) * 0.7;
+  vec2 offC = vec2( 4.2 + drift, -2.6);
+  vec2 offM = vec2(-3.8,          3.1 - drift);
+  vec2 offY = vec2( 1.8,          4.0 + drift * 0.6);
+  vec2 offK = vec2( 0.0,          0.0);
+
+  vec3 sC = sampleCam(px + offC);
+  vec3 sM = sampleCam(px + offM);
+  vec3 sY = sampleCam(px + offY);
+  vec3 sK = sampleCam(px + offK);
+
+  // Boost tonal contrast slightly for punchy newsprint reproduction
+  float cVal = pow(clamp((1.0 - sC.r) * 1.05, 0.0, 1.0), 1.05);
+  float mVal = pow(clamp((1.0 - sM.g) * 1.05, 0.0, 1.0), 1.05);
+  float yVal = pow(clamp((1.0 - sY.b) * 1.05, 0.0, 1.0), 1.05);
+
+  float minCMY = min(1.0 - sK.r, min(1.0 - sK.g, 1.0 - sK.b));
+  float kVal = smoothstep(0.28, 0.95, minCMY) * 0.88;
+
+  // Under-color removal so darks stay clean rather than muddy
+  cVal = max(0.0, cVal - kVal * 0.52);
+  mVal = max(0.0, mVal - kVal * 0.52);
+  yVal = max(0.0, yVal - kVal * 0.52);
+
+  // Classic offset screen angles: C=15, M=75, Y=0, K=45
+  float pitch = 7.4;
+  float dotC = halftonePlate(px - offC, 15.0, pitch, cVal);
+  float dotM = halftonePlate(px - offM, 75.0, pitch, mVal);
+  float dotY = halftonePlate(px - offY,  0.0, pitch, yVal);
+  float dotK = halftonePlate(px - offK, 45.0, pitch, kVal);
+
+  // Warm newsprint stock with paper fiber grain
+  float paperGrain = (hash12(floor(px * 0.9)) - 0.5) * 0.045 +
+                     (hash12(floor(px * 0.25)) - 0.5) * 0.025;
+  vec3 paper = vec3(0.955, 0.932, 0.878) + paperGrain;
+
+  // Subtractive CMYK ink compositing on paper
+  vec3 col = paper;
+  col *= mix(vec3(1.0), vec3(0.10, 0.76, 0.94), dotC * 0.88);
+  col *= mix(vec3(1.0), vec3(0.93, 0.14, 0.56), dotM * 0.88);
+  col *= mix(vec3(1.0), vec3(0.99, 0.87, 0.08), dotY * 0.85);
+  col *= mix(vec3(1.0), vec3(0.10, 0.09, 0.10), dotK * 0.92);
+
+  // Subtle registration border shadow
+  col *= 1.0 - exp(-edgeDist * 0.12) * 0.12;
+
+  outColor = vec4(clamp(col, 0.0, 1.0) * mask, mask);
+}`;
+
+    // Mode 3: ASCII Field (dense luminance-driven glyph rendering using glyph atlas)
+    const FRAG_MODE_2 = FRAG_COMMON + `
+void main() {
+  vec2 px = vec2(gl_FragCoord.x, u_canvasSize.y - gl_FragCoord.y) / u_dpr;
+  float edgeDist;
+  float mask = quadClipMask(px, edgeDist);
+  if (mask <= 0.001) discard;
+
+  vec2 cellSize = vec2(9.0, 12.0);
+  vec2 cellIdx = floor(px / cellSize);
+  vec2 localUV = fract(px / cellSize);
+  vec2 cellCenter = (cellIdx + 0.5) * cellSize;
+
+  // 5-tap cell average for stable, flicker-free character selection
+  vec3 avgCol = (
+    sampleCam(cellCenter) * 2.0 +
+    sampleCam(cellCenter + vec2(-2.5, -3.0)) +
+    sampleCam(cellCenter + vec2( 2.5, -3.0)) +
+    sampleCam(cellCenter + vec2(-2.5,  3.0)) +
+    sampleCam(cellCenter + vec2( 2.5,  3.0))
+  ) / 6.0;
+
+  float lum = luma(avgCol);
+  float edgeBoost = length(sobelGrad(cellCenter, 2.0)) * 0.28;
+  float tone = clamp(smoothstep(0.05, 0.94, lum) + edgeBoost, 0.0, 1.0);
+
+  float glyphIdx = floor(tone * 15.99);
+  vec2 safeUV = clamp(localUV, vec2(0.04), vec2(0.96));
+  vec2 atlasUV = vec2((glyphIdx + safeUV.x) / 16.0, safeUV.y * 0.5);
+  float glyphAlpha = texture(u_atlas, atlasUV).a;
+
+  // Crisp terminal backdrop + live-tinted luminous glyphs
+  vec3 bgCol = vec3(0.025, 0.035, 0.048) + avgCol * 0.08;
+  vec3 chromaHint = mix(vec3(dot(avgCol, vec3(0.333))), avgCol, 0.72);
+  vec3 glyphCol = mix(vec3(0.28, 0.96, 0.72), chromaHint * 1.35 + vec3(0.18), 0.78);
+  glyphCol *= 0.45 + 0.80 * tone;
+
+  // Subtle micro-grid framing inside each cell
+  vec2 cellMargin = smoothstep(0.0, 0.06, localUV) * (1.0 - smoothstep(0.94, 1.0, localUV));
+  float gMask = glyphAlpha * cellMargin.x * cellMargin.y;
+
+  vec3 col = mix(bgCol, glyphCol, gMask);
+  col += exp(-edgeDist * 0.11) * vec3(0.04, 0.20, 0.12);
+
+  outColor = vec4(clamp(col, 0.0, 1.0) * mask, mask);
+}`;
+
+    // Mode 4: Code Rain (animated falling character trails influenced by live image)
+    const FRAG_MODE_3 = FRAG_COMMON + `
+void main() {
+  vec2 px = vec2(gl_FragCoord.x, u_canvasSize.y - gl_FragCoord.y) / u_dpr;
+  float edgeDist;
+  float mask = quadClipMask(px, edgeDist);
+  if (mask <= 0.001) discard;
+
+  vec2 cellSize = vec2(11.0, 14.0);
+  vec2 cell = floor(px / cellSize);
+  vec2 localUV = fract(px / cellSize);
+  vec2 cellCenter = (cell + 0.5) * cellSize;
+
+  // Live camera luminance & contour energy influence character visibility & rain energy
+  vec3 cam = sampleCam(cellCenter);
+  float lum = smoothstep(0.04, 0.95, luma(cam));
+  float edge = smoothstep(0.10, 0.42, length(sobelGrad(cellCenter, 2.0)));
+
+  // Column-specific speed, phase, and stream length
+  float colSeed = hash12(vec2(cell.x, 19.73));
+  float speed = 9.0 + colSeed * 15.0 + lum * 4.5;
+  float cycleLen = 28.0 + floor(hash12(vec2(cell.x, 71.1)) * 22.0);
+  float headRow = mod(u_time * speed + colSeed * 90.0, cycleLen);
+
+  // Distance behind the falling stream head along modulo loop
+  float rowMod = mod(cell.y, cycleLen);
+  float distBehind = mod(headRow - rowMod + cycleLen, cycleLen);
+
+  float trailLen = 11.0 + colSeed * 10.0;
+  float trail = clamp(1.0 - distBehind / trailLen, 0.0, 1.0);
+  trail = pow(trail, 2.1);
+  float isHead = step(distBehind, 1.05);
+
+  // Mutate glyphs smoothly over time and shift glyph selection with live brightness
+  float mutTick = floor(u_time * (4.0 + colSeed * 5.0) + hash12(cell) * 17.0);
+  float glyphIdx = floor(mod(hash12(cell + mutTick * 0.13) * 16.0 + lum * 5.0, 16.0));
+  vec2 safeUV = clamp(localUV, vec2(0.04), vec2(0.96));
+  vec2 atlasUV = vec2((glyphIdx + safeUV.x) / 16.0, 0.5 + safeUV.y * 0.5);
+  float glyphAlpha = texture(u_atlas, atlasUV).a;
+
+  // Live image drives ambient character glow so faces/hands remain clearly legible
+  float imagePresence = lum * 0.80 + edge * 0.72;
+  float intensity = clamp(trail * (0.52 + 0.95 * imagePresence) + imagePresence * 0.62, 0.0, 1.45);
+
+  vec3 darkBg = vec3(0.012, 0.032, 0.020) + vec3(0.01, 0.07, 0.03) * lum;
+  vec3 rainGreen = mix(vec3(0.04, 0.65, 0.28), vec3(0.22, 1.0, 0.52), clamp(intensity, 0.0, 1.0));
+  vec3 headCol = vec3(0.84, 1.0, 0.92);
+
+  vec3 charCol = mix(rainGreen, headCol, isHead * (0.55 + 0.45 * imagePresence));
+  vec3 col = mix(darkBg, charCol * intensity, glyphAlpha);
+
+  // Subtle phosphor bloom around stream heads and image edges
+  col += isHead * imagePresence * vec3(0.10, 0.32, 0.18) * (1.0 - length(localUV - 0.5));
+  col += exp(-edgeDist * 0.10) * vec3(0.04, 0.24, 0.12);
+
+  outColor = vec4(clamp(col, 0.0, 1.0) * mask, mask);
+}`;
+
+    // Mode 5: Neon Glitch (posterized live image, chromatic displacement, edge accents, scan bands)
+    const FRAG_MODE_4 = FRAG_COMMON + `
+void main() {
+  vec2 px = vec2(gl_FragCoord.x, u_canvasSize.y - gl_FragCoord.y) / u_dpr;
+  float edgeDist;
+  float mask = quadClipMask(px, edgeDist);
+  if (mask <= 0.001) discard;
+
+  // Stepped glitch clock for crisp digital frame-tear slices
+  float tick = floor(u_time * 11.0);
+  float bandA = floor(px.y / 26.0);
+  float bandB = floor(px.y / 7.0);
+
+  float triggerA = step(0.80, hash12(vec2(bandA, tick)));
+  float triggerB = step(0.88, hash12(vec2(bandB, tick + 13.0)));
+  float tearOffset = triggerA * (hash12(vec2(bandA + 4.0, tick)) - 0.5) * 34.0
+                   + triggerB * (hash12(vec2(bandB + 9.0, tick)) - 0.5) * 16.0;
+
+  vec2 tearPx = px + vec2(tearOffset, 0.0);
+
+  // Chromatic RGB channel displacement
+  float split = 6.5 + 3.5 * sin(u_time * 3.4 + px.y * 0.015) + abs(tearOffset) * 0.35;
+  float r = sampleCam(tearPx + vec2( split, -1.0)).r;
+  float g = sampleCam(tearPx).g;
+  float b = sampleCam(tearPx + vec2(-split,  1.5)).b;
+  vec3 rgb = vec3(r, g, b);
+
+  // Posterize into crisp graphic tonal bands + boost vividness
+  float levels = 5.0;
+  vec3 poster = floor(rgb * levels + 0.5) / levels;
+  float lum = luma(poster);
+  poster = mix(vec3(lum), poster, 1.48);
+
+  // Neon edge accents colored by edge orientation
+  vec2 grad = sobelGrad(tearPx, 1.6);
+  float edge = smoothstep(0.15, 0.45, length(grad));
+  float dirMix = 0.5 + 0.5 * atan(grad.y, grad.x) / 3.14159;
+  vec3 neonEdge = mix(vec3(1.0, 0.12, 0.54), vec3(0.0, 0.96, 1.0), dirMix);
+
+  // Animated rolling scan bands + fine CRT scanlines
+  float scanBar = exp(-pow(fract(px.y * 0.0028 - u_time * 0.45) * 7.0 - 1.2, 2.0));
+  float scanlines = 0.86 + 0.14 * sin(px.y * 1.75);
+  float grain = (hash12(px + tick * 7.1) - 0.5) * 0.08 * (0.35 + triggerA);
+
+  vec3 col = poster * scanlines;
+  col = mix(col, neonEdge, edge * 0.85);
+  col += scanBar * vec3(0.18, 0.06, 0.28) + grain;
+  col += exp(-edgeDist * 0.10) * vec3(0.25, 0.04, 0.22);
+
+  outColor = vec4(clamp(col, 0.0, 1.0) * mask, mask);
+}`;
+
+    // Mode 6: Engraving (monochrome, image-aware multi-angle hatching, edge ink, paper grain)
+    const FRAG_MODE_5 = FRAG_COMMON + `
+float hatchLayer(vec2 px, float angleRad, float freq, float warp, float threshold) {
+  float c = cos(angleRad);
+  float s = sin(angleRad);
+  float coord = px.x * c + px.y * s;
+  float wave = 0.5 + 0.5 * sin(coord * freq + warp);
+  return 1.0 - smoothstep(threshold - 0.14, threshold + 0.14, wave);
+}
+
+void main() {
+  vec2 px = vec2(gl_FragCoord.x, u_canvasSize.y - gl_FragCoord.y) / u_dpr;
+  float edgeDist;
+  float mask = quadClipMask(px, edgeDist);
+  if (mask <= 0.001) discard;
+
+  vec3 cam = sampleCam(px);
+  float lum = smoothstep(0.04, 0.96, luma(cam));
+
+  // Image-aware smoothed gradient steers contour relief and line deflection
+  vec2 g1 = sobelGrad(px, 1.5);
+  vec2 g2 = sobelGrad(px + vec2(3.0, 3.0), 2.5);
+  vec2 smoothGrad = (g1 + g2) * 0.5;
+  float edge = smoothstep(0.14, 0.44, length(g1));
+
+  // Warp hatch phase gently along image relief so engraved lines follow 3D form
+  float reliefWarp = lum * 3.8 + (smoothGrad.x - smoothGrad.y) * 1.4;
+
+  // Multi-angle copperplate cross-hatching across tonal tiers
+  float h1 = hatchLayer(px, radians(36.0),  1.18, reliefWarp, clamp((0.84 - lum) * 1.25, 0.0, 0.92));
+  float h2 = hatchLayer(px, radians(-36.0), 1.24, -reliefWarp * 0.7, clamp((0.56 - lum) * 1.55, 0.0, 0.88));
+  float h3 = hatchLayer(px, radians(86.0),  1.38, reliefWarp * 0.5, clamp((0.30 - lum) * 2.10, 0.0, 0.85));
+
+  float ink = max(h1 * 0.88, max(h2 * 0.82, h3 * 0.78));
+  ink = max(ink, edge * 0.94);
+
+  // Archival rag paper tooth & subtle ink grain
+  float tooth = (hash12(floor(px * 0.85)) - 0.5) * 0.055 +
+                (hash12(floor(px * 0.30)) - 0.5) * 0.030;
+  vec3 paperCol = vec3(0.945, 0.918, 0.858) + tooth;
+  vec3 inkCol   = vec3(0.082, 0.070, 0.062) + tooth * 0.3;
+
+  vec3 col = mix(paperCol, inkCol, clamp(ink, 0.0, 1.0));
+  col *= 1.0 - exp(-edgeDist * 0.11) * 0.14;
+
+  outColor = vec4(clamp(col, 0.0, 1.0) * mask, mask);
+}`;
+
+    const MODE_SHADERS = [
+      FRAG_MODE_0,
+      FRAG_MODE_1,
+      FRAG_MODE_2,
+      FRAG_MODE_3,
+      FRAG_MODE_4,
+      FRAG_MODE_5
+    ];
+
+    class WebGLQuadRenderer {
+      constructor(canvas) {
+        this.canvas = canvas;
+        const gl = canvas.getContext("webgl2", {
+          alpha: true,
+          premultipliedAlpha: true,
+          antialias: false,
+          powerPreference: "high-performance"
+        });
+        if (!gl) throw new Error("WebGL2 unavailable");
+        this.gl = gl;
+        this.programs = [];
+        this.compileAll();
+
+        // Fullscreen quad VAO/VBO
+        this.vao = gl.createVertexArray();
+        gl.bindVertexArray(this.vao);
+        const vbo = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+        gl.bufferData(
+          gl.ARRAY_BUFFER,
+          new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]),
+          gl.STATIC_DRAW
+        );
+        gl.enableVertexAttribArray(0);
+        gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+        gl.bindVertexArray(null);
+
+        // Video texture
+        this.videoTex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, this.videoTex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texImage2D(
+          gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0,
+          gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255])
+        );
+
+        // Glyph atlas texture
+        const atlasCanvas = createGlyphAtlasCanvas();
+        this.atlasTex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, this.atlasTex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlasCanvas);
+      }
+
+      compileShader(type, src) {
+        const gl = this.gl;
+        const sh = gl.createShader(type);
+        gl.shaderSource(sh, src);
+        gl.compileShader(sh);
+        if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+          const info = gl.getShaderInfoLog(sh) || "Shader compile failed";
+          gl.deleteShader(sh);
+          throw new Error(info);
+        }
+        return sh;
+      }
+
+      compileAll() {
+        const gl = this.gl;
+        const vs = this.compileShader(gl.VERTEX_SHADER, VERT_SRC);
+        for (let i = 0; i < MODE_SHADERS.length; i++) {
+          const fs = this.compileShader(gl.FRAGMENT_SHADER, MODE_SHADERS[i]);
+          const prog = gl.createProgram();
+          gl.attachShader(prog, vs);
+          gl.attachShader(prog, fs);
+          gl.linkProgram(prog);
+          if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+            const info = gl.getProgramInfoLog(prog) || "Program link failed";
+            throw new Error(`Mode ${i + 1}: ${info}`);
+          }
+          gl.deleteShader(fs);
+          this.programs.push({
+            prog,
+            uVideo: gl.getUniformLocation(prog, "u_video"),
+            uAtlas: gl.getUniformLocation(prog, "u_atlas"),
+            uCanvasSize: gl.getUniformLocation(prog, "u_canvasSize"),
+            uDpr: gl.getUniformLocation(prog, "u_dpr"),
+            uVidRect: gl.getUniformLocation(prog, "u_vidRect"),
+            uC0: gl.getUniformLocation(prog, "u_c0"),
+            uC1: gl.getUniformLocation(prog, "u_c1"),
+            uC2: gl.getUniformLocation(prog, "u_c2"),
+            uC3: gl.getUniformLocation(prog, "u_c3"),
+            uTime: gl.getUniformLocation(prog, "u_time")
+          });
+        }
+        gl.deleteShader(vs);
+      }
+
+      clear() {
+        const gl = this.gl;
+        gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+      }
+
+      render(sourceEl, quad, modeIdx, timeSec, videoRect, dpr) {
+        const gl = this.gl;
+        gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        if (!quad) return;
+
+        // Upload live video frame (unflipped so v=0 is top edge)
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, this.videoTex);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sourceEl);
+
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, this.atlasTex);
+
+        const p = this.programs[modeIdx];
+        gl.useProgram(p.prog);
+        gl.uniform1i(p.uVideo, 0);
+        gl.uniform1i(p.uAtlas, 1);
+        gl.uniform2f(p.uCanvasSize, this.canvas.width, this.canvas.height);
+        gl.uniform1f(p.uDpr, dpr);
+        gl.uniform4f(p.uVidRect, videoRect.ox, videoRect.oy, videoRect.rw, videoRect.rh);
+        gl.uniform2f(p.uC0, quad.tl.x, quad.tl.y);
+        gl.uniform2f(p.uC1, quad.tr.x, quad.tr.y);
+        gl.uniform2f(p.uC2, quad.br.x, quad.br.y);
+        gl.uniform2f(p.uC3, quad.bl.x, quad.bl.y);
+        gl.uniform1f(p.uTime, timeSec);
+
+        gl.bindVertexArray(this.vao);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        gl.bindVertexArray(null);
+      }
+    }
+
+    // =========================================================================
+    // 8. GRACEFUL 2D CANVAS FALLBACK (WHEN WEBGL IS UNAVAILABLE)
+    // =========================================================================
+    class Canvas2DFallbackRenderer {
+      constructor(canvas) {
+        this.canvas = canvas;
+        this.ctx = canvas.getContext("2d");
+        this.sampleCanvas = document.createElement("canvas");
+        this.sampleCanvas.width = 96;
+        this.sampleCanvas.height = 54;
+        this.sampleCtx = this.sampleCanvas.getContext("2d", { willReadFrequently: true });
+      }
+
+      clear() {
+        this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+      }
+
+      render(sourceEl, quad, modeIdx, timeSec, videoRect, dpr) {
+        const ctx = this.ctx;
+        ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+        if (!quad) return;
+
+        ctx.save();
+        ctx.scale(dpr, dpr);
+        ctx.beginPath();
+        ctx.moveTo(quad.tl.x, quad.tl.y);
+        ctx.lineTo(quad.tr.x, quad.tr.y);
+        ctx.lineTo(quad.br.x, quad.br.y);
+        ctx.lineTo(quad.bl.x, quad.bl.y);
+        ctx.closePath();
+        ctx.clip();
+
+        // Draw mirrored object-fit: cover source inside clip
+        const drawMirrored = (offsetX = 0, offsetY = 0, filter = "none") => {
+          ctx.save();
+          ctx.filter = filter;
+          ctx.translate(videoRect.ox + videoRect.rw + offsetX, videoRect.oy + offsetY);
+          ctx.scale(-1, 1);
+          ctx.drawImage(sourceEl, 0, 0, videoRect.rw, videoRect.rh);
+          ctx.restore();
+        };
+
+        const minX = Math.min(quad.tl.x, quad.tr.x, quad.br.x, quad.bl.x);
+        const maxX = Math.max(quad.tl.x, quad.tr.x, quad.br.x, quad.bl.x);
+        const minY = Math.min(quad.tl.y, quad.tr.y, quad.br.y, quad.bl.y);
+        const maxY = Math.max(quad.tl.y, quad.tr.y, quad.br.y, quad.bl.y);
+
+        if (modeIdx === 0) {
+          drawMirrored(0, 0, "contrast(1.6) saturate(0.2) brightness(0.7)");
+          ctx.fillStyle = "rgba(0, 175, 235, 0.34)";
+          ctx.fillRect(minX, minY, maxX - minX, maxY - minY);
+          ctx.strokeStyle = "rgba(120, 255, 240, 0.45)";
+          ctx.lineWidth = 1;
+          for (let y = Math.floor(minY / 10) * 10; y < maxY; y += 10) {
+            ctx.beginPath();
+            ctx.moveTo(minX, y);
+            ctx.lineTo(maxX, y);
+            ctx.stroke();
+          }
+        } else if (modeIdx === 1) {
+          ctx.fillStyle = "#f4efe2";
+          ctx.fillRect(minX, minY, maxX - minX, maxY - minY);
+          ctx.globalAlpha = 0.45;
+          ctx.globalCompositeOperation = "multiply";
+          drawMirrored(4, -2, "sepia(0.2) contrast(1.3)");
+          drawMirrored(-3, 3, "hue-rotate(120deg) contrast(1.2)");
+          ctx.globalCompositeOperation = "source-over";
+          ctx.globalAlpha = 1;
+        } else if (modeIdx === 2 || modeIdx === 3) {
+          ctx.fillStyle = modeIdx === 2 ? "#070b10" : "#030b06";
+          ctx.fillRect(minX, minY, maxX - minX, maxY - minY);
+          this.sampleCtx.save();
+          this.sampleCtx.translate(96, 0);
+          this.sampleCtx.scale(-1, 1);
+          this.sampleCtx.drawImage(sourceEl, 0, 0, 96, 54);
+          this.sampleCtx.restore();
+          const data = this.sampleCtx.getImageData(0, 0, 96, 54).data;
+          const ramp = modeIdx === 2 ? " .:-=+*#%@" : "0179AF<>{}*";
+          ctx.font = "bold 11px monospace";
+          ctx.fillStyle = modeIdx === 2 ? "#9fffe0" : "#39ff7a";
+          const step = 12;
+          for (let y = Math.floor(minY / step) * step; y < maxY; y += step) {
+            for (let x = Math.floor(minX / step) * step; x < maxX; x += step) {
+              const sx = Math.max(0, Math.min(95, Math.floor(((x - videoRect.ox) / videoRect.rw) * 96)));
+              const sy = Math.max(0, Math.min(53, Math.floor(((y - videoRect.oy) / videoRect.rh) * 54)));
+              const idx = (sy * 96 + sx) * 4;
+              const l = (data[idx] * 0.2126 + data[idx + 1] * 0.7152 + data[idx + 2] * 0.0722) / 255;
+              const ch = modeIdx === 2
+                ? ramp[Math.min(ramp.length - 1, Math.floor(l * ramp.length))]
+                : ramp[Math.floor((x + y + timeSec * 12) % ramp.length)];
+              ctx.globalAlpha = 0.25 + l * 0.75;
+              ctx.fillText(ch, x, y);
+            }
+          }
+          ctx.globalAlpha = 1;
+        } else if (modeIdx === 4) {
+          drawMirrored(5 * Math.sin(timeSec * 8), 0, "contrast(1.8) saturate(2.2)");
+          ctx.fillStyle = "rgba(255, 24, 128, 0.16)";
+          ctx.fillRect(minX, minY, maxX - minX, maxY - minY);
+        } else {
+          ctx.fillStyle = "#f1ecdf";
+          ctx.fillRect(minX, minY, maxX - minX, maxY - minY);
+          ctx.globalAlpha = 0.75;
+          ctx.globalCompositeOperation = "multiply";
+          drawMirrored(0, 0, "grayscale(1) contrast(1.8)");
+          ctx.globalCompositeOperation = "source-over";
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = "rgba(20, 16, 14, 0.25)";
+          ctx.lineWidth = 1;
+          for (let x = minX - (maxY - minY); x < maxX; x += 6) {
+            ctx.beginPath();
+            ctx.moveTo(x, minY);
+            ctx.lineTo(x + (maxY - minY), maxY);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+    }
+
+    // =========================================================================
+    // 9. 2D VIEWFINDER CHROME, HANDLES & HAND SKELETON OVERLAY
+    // =========================================================================
+    function drawRoundedRectPath(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+      ctx.lineTo(x + w, y + h - r);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      ctx.lineTo(x + r, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+      ctx.lineTo(x, y + r);
+      ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.closePath();
+    }
+
+    function drawHandSkeleton(ctx, hand) {
+      const pts = hand.pts;
+      const alpha = hand.held ? 0.48 : 0.78;
+
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 255, 255, ${alpha})`;
+      ctx.lineWidth = 1.25;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+
+      ctx.beginPath();
+      for (const [a, b] of HAND_CONNECTIONS) {
+        ctx.moveTo(pts[a].x, pts[a].y);
+        ctx.lineTo(pts[b].x, pts[b].y);
+      }
+      ctx.stroke();
+
+      // Delicate white joint dots (no face overlays anywhere)
+      ctx.fillStyle = `rgba(255, 255, 255, ${alpha + 0.14})`;
+      for (let i = 0; i < pts.length; i++) {
+        const r = (i === 4 || i === 8) ? 2.6 : 1.75;
+        ctx.beginPath();
+        ctx.arc(pts[i].x, pts[i].y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    function drawViewfinderQuad(ctx, quad, timeSec) {
+      const corners = [quad.tl, quad.tr, quad.br, quad.bl];
+
+      ctx.save();
+      // Outer subtle glow along the viewfinder border
+      ctx.beginPath();
+      ctx.moveTo(quad.tl.x, quad.tl.y);
+      ctx.lineTo(quad.tr.x, quad.tr.y);
+      ctx.lineTo(quad.br.x, quad.br.y);
+      ctx.lineTo(quad.bl.x, quad.bl.y);
+      ctx.closePath();
+
+      ctx.shadowColor = "rgba(57, 255, 122, 0.55)";
+      ctx.shadowBlur = 12;
+      ctx.strokeStyle = "rgba(57, 255, 122, 0.42)";
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      // Fine polished primary viewfinder hairline
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = "rgba(236, 255, 242, 0.92)";
+      ctx.lineWidth = 1.15;
+      ctx.stroke();
+
+      // Edge midpoint calibration ticks
+      ctx.strokeStyle = "rgba(57, 255, 122, 0.85)";
+      ctx.lineWidth = 1.25;
+      for (let i = 0; i < 4; i++) {
+        const p1 = corners[i];
+        const p2 = corners[(i + 1) % 4];
+        const mx = (p1.x + p2.x) * 0.5;
+        const my = (p1.y + p2.y) * 0.5;
+        const dx = p2.x - p1.x;
+        const dy = p2.y - p1.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const nx = -dy / len;
+        const ny = dx / len;
+        ctx.beginPath();
+        ctx.moveTo(mx - nx * 4, my - ny * 4);
+        ctx.lineTo(mx + nx * 4, my + ny * 4);
+        ctx.stroke();
+      }
+
+      // Subtle center reticle at quad centroid
+      const cx = (quad.tl.x + quad.tr.x + quad.br.x + quad.bl.x) * 0.25;
+      const cy = (quad.tl.y + quad.tr.y + quad.br.y + quad.bl.y) * 0.25;
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(cx - 7, cy);
+      ctx.lineTo(cx + 7, cy);
+      ctx.moveTo(cx, cy - 7);
+      ctx.lineTo(cx, cy + 7);
+      ctx.stroke();
+
+      // Bright green glowing rounded-square corner handles
+      const pulse = 1.0 + 0.06 * Math.sin(timeSec * 4.5);
+      const size = 14 * pulse;
+      const half = size * 0.5;
+      for (const c of corners) {
+        // Soft bloom halo
+        ctx.save();
+        ctx.shadowColor = "#39ff7a";
+        ctx.shadowBlur = 18;
+        ctx.fillStyle = "#39ff7a";
+        drawRoundedRectPath(ctx, c.x - half, c.y - half, size, size, 3.8);
+        ctx.fill();
+        ctx.restore();
+
+        // Crisp inner core + bright rim
+        ctx.fillStyle = "#c9ffdb";
+        drawRoundedRectPath(ctx, c.x - half * 0.45, c.y - half * 0.45, size * 0.45, size * 0.45, 1.5);
+        ctx.fill();
+
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.1;
+        drawRoundedRectPath(ctx, c.x - half, c.y - half, size, size, 3.8);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+
+    function renderOverlay(hands, quad, timeSec) {
+      const ctx = overlayCtx;
+      ctx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+
+      ctx.save();
+      ctx.scale(state.dpr, state.dpr);
+
+      for (const hand of hands) {
+        drawHandSkeleton(ctx, hand);
+      }
+
+      if (quad) {
+        drawViewfinderQuad(ctx, quad, timeSec);
+      }
+
+      ctx.restore();
+    }
+
+    // =========================================================================
+    // 10. UI CONTROLS, MODE SWITCHING & STATUS BADGES
+    // =========================================================================
+    function buildModeStrip() {
+      modeStrip.innerHTML = "";
+      for (const mode of MODES) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "mode-btn" + (mode.id === state.currentMode ? " active" : "");
+        btn.dataset.modeId = String(mode.id);
+        btn.innerHTML = `<span class="mode-key">${mode.key}</span><span>${mode.name}</span>`;
+        btn.addEventListener("click", () => setMode(mode.id));
+        modeStrip.appendChild(btn);
+      }
+    }
+
+    function flashStyleName(mode) {
+      flashKicker.textContent = `MODE 0${mode.id + 1} / 06`;
+      flashName.textContent = mode.name;
+      flashDesc.textContent = mode.desc;
+      styleFlash.classList.add("visible");
+      if (state.flashTimer) clearTimeout(state.flashTimer);
+      state.flashTimer = setTimeout(() => {
+        styleFlash.classList.remove("visible");
+      }, 1150);
+    }
+
+    function setMode(idx, showFlash = true) {
+      if (idx < 0 || idx >= MODES.length) return;
+      state.currentMode = idx;
+      const buttons = modeStrip.querySelectorAll(".mode-btn");
+      buttons.forEach((b) => {
+        b.classList.toggle("active", Number(b.dataset.modeId) === idx);
+      });
+      if (showFlash) {
+        flashStyleName(MODES[idx]);
+      }
+    }
+
+    function updateTrackingPill(hands, quad) {
+      trackPill.classList.remove("locked", "partial");
+      if (quad) {
+        trackPill.classList.add("locked");
+        const held = hands.some((h) => h.held);
+        trackText.textContent = held ? "FRAME LOCKED (HOLD)" : "FRAME LOCKED";
+      } else if (hands.length === 1) {
+        trackPill.classList.add("partial");
+        trackText.textContent = "1 HAND \u2014 SHOW 2ND HAND";
+      } else {
+        trackText.textContent = "SHOW BOTH HANDS";
+      }
+    }
+
+    window.addEventListener("keydown", (e) => {
+      if (e.repeat) return;
+      const num = Number(e.key);
+      if (num >= 1 && num <= 6) {
+        setMode(num - 1);
+      }
+    });
+
+    window.addEventListener("resize", updateLayoutMetrics);
+
+    // =========================================================================
+    // 11. RENDER & TRACKING LOOPS (requestVideoFrameCallback + rAF)
+    // =========================================================================
+    function startTrackingLoop() {
+      const processVideoFrame = () => {
+        if (!state.running) return;
+        if (video.readyState >= 2 && state.handLandmarker) {
+          const now = performance.now();
+          const ts = Math.max(state.lastDetectTs + 0.05, now);
+          state.lastDetectTs = ts;
+          try {
+            const result = state.handLandmarker.detectForVideo(video, ts);
+            updateTrackedHands(result ? result.landmarks : [], now);
+            updatePeaceGesture(now);
+          } catch (err) {
+            console.warn("HandLandmarker frame error:", err);
+          }
+        }
+
+        if (typeof video.requestVideoFrameCallback === "function") {
+          video.requestVideoFrameCallback(processVideoFrame);
+        } else {
+          requestAnimationFrame(processVideoFrame);
+        }
+      };
+
+      if (typeof video.requestVideoFrameCallback === "function") {
+        video.requestVideoFrameCallback(processVideoFrame);
+      } else {
+        requestAnimationFrame(processVideoFrame);
+      }
+    }
+
+    function startRenderLoop() {
+      const renderTick = (now) => {
+        if (!state.running) return;
+        const timeSec = (now - state.startTimeMs) / 1000;
+        const hands = getActiveHandsScreen();
+        const quad = computeFrameQuad(hands);
+
+        updateTrackingPill(hands, quad);
+
+        if (state.renderer && video.readyState >= 2) {
+          state.renderer.render(video, quad, state.currentMode, timeSec, state.videoRect, state.dpr);
+        } else if (state.renderer) {
+          state.renderer.clear();
+        }
+
+        renderOverlay(hands, quad, timeSec);
+        requestAnimationFrame(renderTick);
+      };
+
+      requestAnimationFrame(renderTick);
+    }
+
+    // =========================================================================
+    // 12. INITIALIZATION (MEDIAPIPE + WEBCAM + WEBGL/FALLBACK)
+    // =========================================================================
+    function setGateLoading(loading, msg) {
+      startBtn.disabled = loading;
+      spinner.classList.toggle("active", loading);
+      statusText.textContent = msg;
+      if (loading) {
+        gateError.classList.remove("visible");
+        gateError.textContent = "";
+      }
+    }
+
+    function showGateError(message) {
+      startBtn.disabled = false;
+      startBtn.textContent = "Retry";
+      spinner.classList.remove("active");
+      statusText.textContent = "Initialization failed";
+      gateError.textContent = message;
+      gateError.classList.add("visible");
+    }
+
+    function initRenderer() {
+      try {
+        const r = new WebGLQuadRenderer(glCanvas);
+        glCanvas.style.display = "block";
+        fallbackCanvas.style.display = "none";
+        engineBadge.textContent = "WEBGL2 SHADERS";
+        return r;
+      } catch (err) {
+        console.warn("WebGL2 unavailable, activating 2D Canvas fallback:", err);
+        glCanvas.style.display = "none";
+        fallbackCanvas.style.display = "block";
+        engineBadge.textContent = "2D FALLBACK";
+        return new Canvas2DFallbackRenderer(fallbackCanvas);
+      }
+    }
+
+    async function initHandLandmarker() {
+      let visionModule;
+      try {
+        visionModule = await import(MEDIAPIPE_BUNDLE_URL);
+      } catch (err) {
+        throw new Error(
+          `Could not load MediaPipe Tasks Vision from jsDelivr CDN (${err.message}). Check internet connectivity.`
+        );
+      }
+
+      const { FilesetResolver, HandLandmarker } = visionModule;
+      const vision = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_URL);
+
+      const baseOpts = {
+        runningMode: "VIDEO",
+        numHands: 2,
+        minHandDetectionConfidence: CONFIDENCE_THRESHOLD,
+        minHandPresenceConfidence: CONFIDENCE_THRESHOLD,
+        minTrackingConfidence: CONFIDENCE_THRESHOLD
+      };
+
+      try {
+        return await HandLandmarker.createFromOptions(vision, {
+          ...baseOpts,
+          baseOptions: {
+            modelAssetPath: HAND_MODEL_URL,
+            delegate: "GPU"
+          }
+        });
+      } catch (gpuErr) {
+        console.warn("GPU delegate unavailable, falling back to CPU delegate:", gpuErr);
+        return await HandLandmarker.createFromOptions(vision, {
+          ...baseOpts,
+          baseOptions: {
+            modelAssetPath: HAND_MODEL_URL,
+            delegate: "CPU"
+          }
+        });
+      }
+    }
+
+    async function startApp() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showGateError("Webcam capture (getUserMedia) is not supported in this browser context.");
+        return;
+      }
+
+      try {
+        setGateLoading(true, "Requesting webcam access...");
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: "user",
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+            frameRate: { ideal: 30 }
+          },
+          audio: false
+        });
+
+        video.srcObject = stream;
+        await new Promise((resolve) => {
+          if (video.readyState >= 1) return resolve();
+          video.addEventListener("loadedmetadata", resolve, { once: true });
+        });
+        await video.play();
+        updateLayoutMetrics();
+
+        setGateLoading(true, "Initializing GPU shader pipeline...");
+        state.renderer = initRenderer();
+
+        setGateLoading(true, "Loading MediaPipe HandLandmarker...");
+        state.handLandmarker = await initHandLandmarker();
+
+        state.running = true;
+        state.startTimeMs = performance.now();
+        setGateLoading(false, "Active");
+        gate.classList.add("hidden");
+
+        flashStyleName(MODES[state.currentMode]);
+        startTrackingLoop();
+        startRenderLoop();
+      } catch (err) {
+        console.error(err);
+        if (video.srcObject) {
+          video.srcObject.getTracks().forEach((t) => t.stop());
+          video.srcObject = null;
+        }
+        let msg = err && err.message ? err.message : String(err);
+        if (err && (err.name === "NotAllowedError" || err.name === "PermissionDeniedError")) {
+          msg = "Camera permission was denied. Allow webcam access in Chrome's address bar and click Retry.";
+        } else if (err && (err.name === "NotFoundError" || err.name === "DevicesNotFoundError")) {
+          msg = "No webcam was detected. Connect a camera and click Retry.";
+        }
+        showGateError(msg);
+      }
+    }
+
+    // Boot UI immediately
+    buildModeStrip();
+    updateLayoutMetrics();
+    startBtn.addEventListener("click", startApp);
+
+    // Expose a minimal smoke-test hook for automated verification without affecting production UI
+    window.__HAND_FRAME_TEST__ = {
+      WebGLQuadRenderer,
+      Canvas2DFallbackRenderer,
+      createGlyphAtlasCanvas,
+      OneEuroFilter,
+      updateTrackedHands,
+      handSlots,
+      resetSlot,
+      isPeaceSign,
+      landmarkToScreen,
+      computeFrameQuad,
+      updateLayoutMetrics,
+      state,
+      MODES
+    };
+  </script>
+</body>
+</html>
