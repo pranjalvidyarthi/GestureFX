@@ -1,5 +1,5 @@
 # GestureFX
-[](https://github.com/pranjalvidyarthiGestureFX/thumbnail/gesture-control.png)
+[]([https://github.com/pranjalvidyarthiGestureFX/thumbnail/gesture-control.png](https://raw.githubusercontent.com/pranjalvidyarthi/GestureFX/refs/heads/main/thumbnail/gesture-control.png))
 ### Shape Reality with Your Hands.
 
 A gesture-controlled, real-time visual experience that transforms hand movements into interactive digital visuals.
